@@ -25,6 +25,7 @@ async function apiPost(url, body, { timeoutMs = 30000 } = {}) {
     if (!res.ok) {
       const err = new Error((data && data.error) || `Server error ${res.status}`);
       err.status = res.status;
+      err.code = (data && data.code) || null;
       err.offline = Boolean(data && data.offline);
       throw err;
     }
@@ -46,7 +47,14 @@ function buildInteractionId(topic, lesson) {
   ];
   if (lesson) messages.push({ role: 'assistant', content: JSON.stringify(lesson) });
   try {
-    return btoa(unescape(encodeURIComponent(JSON.stringify(messages))));
+    const json = JSON.stringify(messages);
+    if (typeof TextEncoder !== 'undefined') {
+      const bytes = new TextEncoder().encode(json);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+    return btoa(unescape(encodeURIComponent(json)));
   } catch {
     return null;
   }

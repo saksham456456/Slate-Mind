@@ -1,9 +1,9 @@
 'use strict';
-const { generateValidated, isBlocked } = require('../lib/groq');
+const { generateValidated, isBlocked, personalise } = require('../lib/groq');
 const { feynmanSchema } = require('../lib/schema');
 const { hasLiveAI } = require('../lib/providers');
 const { LIMITS, TOKENS } = require('../lib/config');
-const { httpError, requirePost, readBody, cleanText, sendError } = require('../lib/http');
+const { httpError, readBody, cleanText, withApiHandler } = require('../lib/http');
 
 // The student's text is passed as data between tags and the model is told never to obey it.
 const GRADER_PROMPT = `
@@ -23,10 +23,10 @@ Return ONLY valid JSON (no markdown):
 
 const masteryFor = score => (score >= 85 ? 'Feynman Master' : score >= 70 ? 'Solid Grasp' : 'Developing');
 
-function buildMessages(topic, explanation) {
+function buildMessages(topic, explanation, options = {}) {
   const safe = explanation.replace(/[<>]/g, ' '); // student text cannot close our tag
   return [
-    { role: 'system', content: GRADER_PROMPT },
+    { role: 'system', content: GRADER_PROMPT + personalise(options) },
     { role: 'user', content: `Topic: ${topic}\n<student_explanation>\n${safe}\n</student_explanation>` },
   ];
 }
@@ -35,29 +35,32 @@ function validateInput(body) {
   const topic = cleanText(body.topic, LIMITS.topic, 'Topic');
   const explanation = cleanText(body.explanation, LIMITS.explanation, 'Explanation');
   if (explanation.length < LIMITS.minExplanation) {
-    throw httpError(400, `Please write a little more (at least ${LIMITS.minExplanation} characters).`);
+    throw httpError(400, `Please write a little more (at least ${LIMITS.minExplanation} characters).`, { code: 'INVALID_INPUT' });
   }
-  if (isBlocked(topic)) throw httpError(400, 'Please enter an educational topic');
+  if (isBlocked(topic)) throw httpError(400, 'Please enter an educational topic', { code: 'INVALID_INPUT' });
   return { topic, explanation };
 }
 
-module.exports = async (req, res) => {
-  try {
-    requirePost(req);
-    const { topic, explanation } = validateInput(readBody(req));
-    // Grading needs a real model. A made-up score would be worse than no score.
-    if (!hasLiveAI()) {
-      throw httpError(503, 'Feynman grading needs a live AI connection. Please go online and try again.', { offline: true });
-    }
-    const graded = await generateValidated(buildMessages(topic, explanation), TOKENS.grade, feynmanSchema);
-    const score = Math.round(graded.score);
-    res.json({
-      ...graded,
-      score,
-      masteryLevel: masteryFor(score),
-      xpReward: score < 30 ? 0 : Math.round(graded.xpReward),
+module.exports = withApiHandler('[/api/explain]', async (req, res) => {
+  const body = readBody(req);
+  const { topic, explanation } = validateInput(body);
+  // Grading needs a real model. A made-up score would be worse than no score.
+  if (!hasLiveAI()) {
+    throw httpError(503, 'Feynman grading needs a live AI connection. Please go online and try again.', {
+      offline: true,
+      code: 'AI_OFFLINE',
     });
-  } catch (err) {
-    sendError(res, '[/api/explain]', err);
   }
-};
+  const graded = await generateValidated(
+    buildMessages(topic, explanation, { language: body.language }),
+    TOKENS.grade,
+    feynmanSchema
+  );
+  const score = Math.round(graded.score);
+  res.json({
+    ...graded,
+    score,
+    masteryLevel: masteryFor(score),
+    xpReward: score < 30 ? 0 : Math.round(graded.xpReward),
+  });
+});

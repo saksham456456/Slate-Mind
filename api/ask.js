@@ -1,7 +1,7 @@
 'use strict';
 const { generateAnswer } = require('../lib/groq');
 const { LIMITS } = require('../lib/config');
-const { requirePost, readBody, cleanText, decodeHistory, encodeHistory, sendError } = require('../lib/http');
+const { readBody, cleanText, decodeHistory, encodeHistory, withApiHandler } = require('../lib/http');
 
 const DEFAULT_TOPIC = 'General Science & Mathematics';
 
@@ -15,14 +15,9 @@ function conversationFor(body) {
   return [{ role: 'user', content: `Topic: ${topic}` }];
 }
 
-module.exports = async (req, res) => {
-  try {
-    requirePost(req);
-    const body = readBody(req);
-    const question = cleanText(body.question, LIMITS.question, 'Question');
-    const { parsed, history } = await generateAnswer(question, conversationFor(body), { language: body.language });
-    res.json({ ...parsed, interactionId: encodeHistory(history) });
-  } catch (err) {
-    sendError(res, '[/api/ask]', err);
-  }
-};
+module.exports = withApiHandler('[/api/ask]', async (req, res) => {
+  const body = readBody(req);
+  const question = cleanText(body.question, LIMITS.question, 'Question');
+  const { parsed, history } = await generateAnswer(question, conversationFor(body), { language: body.language });
+  res.json({ ...parsed, interactionId: encodeHistory(history) });
+});
