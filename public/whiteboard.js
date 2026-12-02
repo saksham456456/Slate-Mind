@@ -84,6 +84,7 @@ class Whiteboard {
   setSpeed(s)  { this._speed  = SPEED[s] ? s : 'normal'; }
   setPaused(v) { this._paused = v; }
   isWriting()  { return this._writing; }
+  redraw()     { if (!this._writing && this._committedBlocks.length) this._replayBlocksSync(this._committedBlocks); }
 
   /** Resolves chalk color dynamically based on active board theme */
   _chalk(name) {
