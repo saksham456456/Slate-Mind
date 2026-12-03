@@ -241,3 +241,80 @@ describe('personalisation and careers', () => {
     }
   });
 });
+
+describe('API management, failover, and deployment config', () => {
+  let server, base, mock;
+  before(async () => {
+    mock = await startMockAI();
+    await new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; r(); }); });
+  });
+  after(async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_URL;
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_API_URL;
+    delete process.env.OPENAI_API_KEY;
+    await new Promise(r => server.close(r));
+    await mock.close();
+  });
+  beforeEach(() => {
+    mock.calls.length = 0;
+    mock.script.length = 0;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_URL;
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_API_URL;
+    delete process.env.OPENAI_API_KEY;
+  });
+
+  test('fails over from Gemini to Groq when Gemini returns an error', async () => {
+    process.env.GEMINI_API_KEY = 'gem-k';
+    process.env.GEMINI_API_URL = mock.url;
+    process.env.GROQ_API_KEY = 'groq-k';
+    process.env.GROQ_API_URL = mock.url;
+
+    mock.script.push(() => ({ status: 503, raw: 'gemini overloaded' }));
+    const res = await post(base, '/api/ask', { question: 'What is chlorophyll?', topic: 'Photosynthesis' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(Array.isArray(body.blocks) && body.blocks.length >= 1);
+    assert.equal(mock.calls.length, 2);
+  });
+
+  test('/api/health reports all configured providers and priority order', async () => {
+    process.env.GEMINI_API_KEY = 'gem-k';
+    process.env.GROQ_API_KEY = 'groq-k';
+    const health = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(health.status, 'ok');
+    assert.equal(health.hasKey, true);
+    assert.deepEqual(health.providers, { gemini: true, groq: true, openai: false });
+    assert.deepEqual(health.priority, ['gemini', 'groq']);
+  });
+
+  test('/api/explain forwards language personalisation to the grader prompt', async () => {
+    process.env.GEMINI_API_KEY = 'gem-k';
+    process.env.GEMINI_API_URL = mock.url;
+    const res = await post(base, '/api/explain', {
+      topic: 'Photosynthesis',
+      explanation: 'Plants use sunlight and water to make food in their leaves.',
+      language: 'Hinglish',
+    });
+    assert.equal(res.status, 200);
+    const sys = mock.calls[0].messages.find(m => m.role === 'system').content;
+    assert.match(sys, /Hinglish/);
+  });
+
+  test('vercel.json routes all API endpoints before the public catch-all', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vercel = JSON.parse(fs.readFileSync(path.join(__dirname, '../vercel.json'), 'utf8'));
+    assert.equal(vercel.routes, undefined, 'do not mix routes and rewrites');
+    const sources = vercel.rewrites.map(r => r.source);
+    const catchAllIdx = sources.indexOf('/(.*)');
+    assert.ok(catchAllIdx > 0);
+    for (const ep of ['/api/lesson', '/api/ask', '/api/explain', '/api/health']) {
+      const idx = sources.indexOf(ep);
+      assert.ok(idx !== -1 && idx < catchAllIdx, `${ep} must be routed before catch-all`);
+    }
+  });
+});

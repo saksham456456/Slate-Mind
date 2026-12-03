@@ -2,10 +2,10 @@
 require('dotenv').config();
 
 // ── API Key Notice (Informative, non-fatal for local dev) ──────
-const { hasLiveAI, providers } = require('./lib/providers');
+const { hasLiveAI } = require('./lib/providers');
 const { allowedOrigins } = require('./lib/config');
 if (!hasLiveAI()) {
-  console.warn('⚠️ GEMINI_API_KEY is not set — SlateMind will run in offline mode using sample & fallback curriculum.');
+  console.warn('⚠️ No AI API key is set — SlateMind will run in offline mode using sample & fallback curriculum.');
 }
 
 const express    = require('express');
@@ -15,6 +15,7 @@ const rateLimit  = require('express-rate-limit');
 const lesson     = require('./api/lesson');
 const ask        = require('./api/ask');
 const explain    = require('./api/explain');
+const health     = require('./api/health');
 
 const app = express();
 
@@ -48,20 +49,10 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // ── API Routes ────────────────────────────────────────────────
-app.post('/api/lesson',  lesson);
-app.post('/api/ask',     ask);
-app.post('/api/explain', explain);
-
-// Health check endpoint
-app.get('/api/health', (_req, res) => {
-  const active = new Set(providers().map(p => p.name));
-  res.json({
-    status: 'ok',
-    hasKey: hasLiveAI(),
-    providers: { gemini: active.has('gemini') },
-    timestamp: new Date().toISOString()
-  });
-});
+app.all('/api/lesson',  lesson);
+app.all('/api/ask',     ask);
+app.all('/api/explain', explain);
+app.get('/api/health',  health);
 
 // ── 404 + SPA Fallback ────────────────────────────────────────
 app.use((_req, res) => {

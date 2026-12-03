@@ -76,9 +76,14 @@ async function startLesson(topic, isDaily = false) {
       teachStyle: STATE.teachStyle || 'mentor',
       level: STATE.profile?.level,
       language: STATE.profile?.language,
-    }, { timeoutMs: 30000 });
+    }, { timeoutMs: 55000 });
     window.interactionId = data.interactionId || null;
-    if (data.offline) showProfMsg(OFFLINE_OUTLINE_NOTICE);   // be upfront: not a real AI lesson
+    if (data.offline) {
+      const notice = data.fallbackReason && data.fallbackReason !== 'AI_OFFLINE'
+        ? '⚠️ Live AI could not be reached right now — showing a basic offline outline instead.'
+        : OFFLINE_OUTLINE_NOTICE;
+      showProfMsg(notice);
+    }
     await playLesson(data, topic, isDaily);
   } catch (err) {
     // Server unreachable: a hand-written master lesson shipped with the app is still a real lesson.
@@ -114,8 +119,12 @@ function onLessonComplete(data, topic, isDaily) {
   updateReviseCard();
   setupFeynmanPanel();
 
-  el('askBar').style.display = 'block';
-  populateAskChips(data.rabbitHoles);
+  if (data.offline) {
+    el('askBar').style.display = 'none';
+  } else {
+    el('askBar').style.display = 'block';
+    populateAskChips(data.rabbitHoles);
+  }
   setUIState('done');
   checkBadges();
   if (window.sound) sound('complete');
@@ -159,9 +168,49 @@ function askErrorMessage(err) {
   return `⚠️ ${err.message || 'Could not get answer.'}`;
 }
 
+const STOP_WORDS = new Set([
+  'what', 'when', 'where', 'which', 'while', 'with', 'would', 'about', 'could',
+  'should', 'there', 'their', 'these', 'those', 'this', 'that', 'from', 'have',
+  'does', 'into', 'more', 'explain', 'tell', 'mean', 'means', 'work', 'works',
+]);
+
+/** Searches a curated/cached lesson's own notes when live AI is offline. Returns blocks or null. */
+function answerFromOfflineLesson(question, lesson) {
+  if (!lesson || lesson.offline) return null;
+  const words = question.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
+    .filter(w => w.length >= 3 && !STOP_WORDS.has(w));
+  if (!words.length) return null;
+
+  const candidates = [];
+  for (const b of (lesson.blocks || [])) {
+    if (b.type === 'text' || b.type === 'emphasize' || b.type === 'equation') {
+      if (b.text) candidates.push({ text: b.text, block: b });
+    } else if (b.type === 'bullet' && Array.isArray(b.items)) {
+      for (const item of b.items) candidates.push({ text: item, block: { type: 'text', text: item } });
+    }
+  }
+  for (const q of (lesson.quiz || [])) {
+    const combined = [q.question, q.explanation, q.reteach].filter(Boolean).join(' — ');
+    if (combined) candidates.push({ text: combined, block: { type: 'text', text: q.reteach || q.explanation || combined } });
+  }
+  if (lesson.funFact) candidates.push({ text: lesson.funFact, block: { type: 'emphasize', text: lesson.funFact, style: 'box' } });
+  for (const t of (lesson.keyTerms || [])) candidates.push({ text: t, block: { type: 'text', text: `Key term: ${t}` } });
+  for (const c of (lesson.careers || [])) candidates.push({ text: c, block: { type: 'text', text: c } });
+
+  let best = null;
+  let bestScore = 0;
+  for (const cand of candidates) {
+    const hay = cand.text.toLowerCase();
+    const hits = words.reduce((n, w) => n + (hay.includes(w) ? 1 : 0), 0);
+    if (hits > bestScore) { bestScore = hits; best = cand.block; }
+  }
+  if (!best || bestScore === 0) return null;
+  return [{ type: 'emphasize', text: 'Offline Lesson Notes', style: 'underline' }, best];
+}
+
 async function askFollowUp(question) {
   question = (question || '').trim();
-  if (!question) return;
+  if (!question || el('askBtn')?.disabled) return;
 
   if (!window.interactionId) {
     if (!window.lastTopic) {
@@ -178,7 +227,7 @@ async function askFollowUp(question) {
       interactionId: window.interactionId || '',
       topic: window.lastTopic || '',
       language: STATE.profile?.language,
-    }, { timeoutMs: 25000 });
+    }, { timeoutMs: 45000 });
     window.interactionId = data.interactionId || window.interactionId;
 
     // Only a real answer counts toward the follow-up badge
@@ -198,8 +247,25 @@ async function askFollowUp(question) {
       },
     });
   } catch (err) {
+    const canTryOffline = err.offline || !err.status || err.status >= 500;
+    const lesson = canTryOffline
+      ? (window.lastLessonData || (typeof getSampleLesson === 'function' ? getSampleLesson(window.lastTopic) : null))
+      : null;
+    const offlineBlocks = canTryOffline ? answerFromOfflineLesson(question, lesson) : null;
+    if (offlineBlocks) {
+      showAskStatus(true, 'Showing offline lesson notes…');
+      await wb.appendBlocks(offlineBlocks, {
+        onAllDone: () => {
+          showAskStatus(false);
+          showGameNotif('📴', 'OFFLINE NOTES', 'Answered from lesson notes (0 XP)', 'purple', 2000);
+        },
+      });
+      return;
+    }
     showAskStatus(false);
-    showProfMsg(askErrorMessage(err));
+    showProfMsg(canTryOffline && lesson && !lesson.offline
+      ? '📴 Live AI is unavailable right now and this question is not covered in the offline lesson notes.'
+      : askErrorMessage(err));
     if (window.sound) sound('error');
   } finally {
     setAskBusy(false);

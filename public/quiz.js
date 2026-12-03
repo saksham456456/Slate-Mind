@@ -262,7 +262,11 @@ async function handleFeynmanSubmit() {
   btn.disabled = true;
   btn.textContent = 'Sparring with Professor…';
   try {
-    const data = await apiPost('/api/explain', { topic: window.lastTopic || 'Current Topic', explanation: text }, { timeoutMs: 30000 });
+    const data = await apiPost('/api/explain', {
+      topic: window.lastTopic || 'Current Topic',
+      explanation: text,
+      language: STATE.profile?.language,
+    }, { timeoutMs: 45000 });
     const { score, isMaster } = renderFeynmanResult(data, input);
     await annotateBoardWithGrade(data, score, isMaster);
   } catch (err) {

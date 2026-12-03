@@ -165,6 +165,9 @@ function applyTheme(theme) {
     r.style.setProperty('--bg-board', '#1a3a2a');
     r.style.setProperty('--chalk-white', '#f0ece0');
   }
+  if (typeof window !== 'undefined' && window.wb?.redraw) {
+    window.wb.redraw();
+  }
 }
 
 // Bind to window for global access
