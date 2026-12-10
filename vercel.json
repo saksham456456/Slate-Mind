@@ -1,6 +1,11 @@
 {
   "version": 2,
   "cleanUrls": true,
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     { "source": "/api/lesson",  "destination": "/api/lesson"  },
     { "source": "/api/ask",     "destination": "/api/ask"     },
